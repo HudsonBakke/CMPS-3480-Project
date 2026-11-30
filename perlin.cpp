@@ -18,6 +18,7 @@ static float g2[B + B + 2][2];
 static float g1[B + B + 2];
 static int start = 1;
 
+/// Initialize shared gradient/permutation tables on the first noise call.
 static void init(void);
 
 #define s_curve(t) ( t * t * (3. - 2. * t) )
@@ -31,6 +32,13 @@ static void init(void);
 	r0 = t - (int)t;\
 	r1 = r0 - 1.;
 
+/**
+ * Evaluate the supplied Ken Perlin gradient-noise implementation at one lattice-space coordinate.
+ * Lazily initialize the shared gradient/permutation tables on first use.
+ *
+ * @param arg One-dimensional lattice-space noise coordinate.
+ * @return Smooth signed noise value; not a probability and not constrained to [0,1].
+ */
 double noise1(double arg)
 {
 	int bx0, bx1;
@@ -52,6 +60,13 @@ double noise1(double arg)
 	return lerp(sx, u, v);
 }
 
+/**
+ * Evaluate supplied coherent 2D gradient noise using cubic lattice interpolation. Shared lookup
+ * tables initialize on the first noise call and are reused for terrain construction.
+ *
+ * @param vec Input lattice-space noise coordinates; not modified.
+ * @return Smooth signed noise value for the sample coordinates.
+ */
 float noise2(float vec[2])
 {
 	int bx0, bx1, by0, by1, b00, b10, b01, b11;
@@ -90,6 +105,13 @@ float noise2(float vec[2])
 	return lerp(sy, a, b);
 }
 
+/**
+ * Evaluate supplied coherent 3D gradient noise by interpolating gradients at eight surrounding
+ * lattice corners. Uses the same lazily initialized tables as noise1/noise2.
+ *
+ * @param vec Input lattice-space noise coordinates; not modified.
+ * @return Smooth signed noise value for the sample coordinates.
+ */
 float noise3(float vec[3])
 {
 	int bx0, bx1, by0, by1, bz0, bz1, b00, b10, b01, b11;
@@ -142,6 +164,12 @@ float noise3(float vec[3])
 	return lerp(sz, c, d);
 }
 
+/**
+ * Normalize a two-component gradient in place during noise-table construction.
+ * @pre The input gradient has nonzero length, as assumed by the supplied implementation.
+ *
+ * @param v Nonzero gradient vector to normalize in place.
+ */
 static void normalize2(float v[2])
 {
 	float s;
@@ -151,6 +179,12 @@ static void normalize2(float v[2])
 	v[1] = v[1] / s;
 }
 
+/**
+ * Normalize a three-component gradient in place during noise-table construction.
+ * @pre The input gradient has nonzero length, as assumed by the supplied implementation.
+ *
+ * @param v Nonzero gradient vector to normalize in place.
+ */
 static void normalize3(float v[3])
 {
 	float s;
@@ -161,6 +195,12 @@ static void normalize3(float v[3])
 	v[2] = v[2] / s;
 }
 
+/**
+ * Initialize the supplied noise permutation and random unit-gradient tables, then duplicate entries
+ * to allow wrapped index lookup without extra modulo operations.
+ * @note Uses the process random() sequence; the noise implementation is shared-state and not
+ * thread-safe.
+ */
 static void init(void)
 {
 	int i, j, k;

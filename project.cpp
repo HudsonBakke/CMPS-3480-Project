@@ -8,6 +8,12 @@
 #include <chrono>
 #include <unistd.h>
 
+/**
+ * Initialize the framework, fonts and scene, then process events, poll controls, update with capped
+ * elapsed time and render/swap frames until exit. Release scene/font resources before global window
+ * teardown.
+ * @return 0 after normal cleanup.
+ */
 int main(void)
 {
     init_opengl();
@@ -30,6 +36,7 @@ int main(void)
 
         char keys[32];
         x11.poll_keys(keys);
+        // Query a keysym in this frame's focus-aware key snapshot without repolling X11.
         auto held = [&](KeySym key) { return x11.key_down(keys, key); };
         Controls controls;
         controls.moveForward = held(XK_w) - held(XK_s);
@@ -52,4 +59,5 @@ int main(void)
     cleanup_fonts();
     return 0;
 }
+
 

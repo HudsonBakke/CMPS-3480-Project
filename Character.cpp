@@ -24,6 +24,14 @@ constexpr float MAX_LEG_REACH = 2.0f * LEG_LENGTH - 0.015f;
 constexpr float MAX_HIP_TWIST = 20.0f * PI / 180.0f;
 constexpr float MAX_TURN_RATE = 1.6f;
 
+/**
+ * Return the shortest signed rotation from one heading to another. Angles are wrapped around +/-pi,
+ * preventing a nearly full revolution when crossing that boundary.
+ *
+ * @param to Destination heading in radians.
+ * @param from Starting heading in radians.
+ * @return Signed angle in radians, in the principal interval around zero.
+ */
 float AngleDifference(float to, float from)
 {
     // Shortest signed angle, including turns across the -PI/PI boundary.
@@ -31,21 +39,41 @@ float AngleDifference(float to, float from)
 }
 }
 
+/**
+ * Compute the body-facing unit vector in the horizontal X/Z plane. Zero yaw faces -Z; positive yaw
+ * turns toward +X.
+ * @return Unit world-space forward direction.
+ */
 Vec3 Character::Forward() const
 {
     return Vec3(std::sin(yaw), 0.0f, -std::cos(yaw));
 }
 
+/**
+ * Compute the horizontal unit vector to the body's right, perpendicular to Forward().
+ * @return Unit world-space right direction.
+ */
 Vec3 Character::Right() const
 {
     return Vec3(std::cos(yaw), 0.0f, std::sin(yaw));
 }
 
+/**
+ * Expose the most recently solved world-space skeleton and boot frames without copying or granting
+ * mutation.
+ * @return Reference valid for this character's lifetime; its contents change on Reset()/Update().
+ */
 const CharacterPose& Character::Pose() const
 {
     return pose;
 }
 
+/**
+ * Allocate the reusable GLU quadric used to draw every cylinder and sphere. A headless test build
+ * performs no allocation.
+ * @pre An OpenGL context must be current in a graphical build.
+ * @note Allocation failure prints an error and exits; call once before drawing.
+ */
 void Character::InitGraphics()
 {
 #ifndef CHARACTER_HEADLESS
@@ -58,6 +86,10 @@ void Character::InitGraphics()
 #endif
 }
 
+/**
+ * Release the character's GLU quadric and clear its handle. Repeated calls are safe, and the
+ * headless build has no graphics resource to free.
+ */
 void Character::CleanupGraphics()
 {
 #ifndef CHARACTER_HEADLESS
@@ -67,6 +99,10 @@ void Character::CleanupGraphics()
     quadric = nullptr;
 }
 
+/**
+ * Reset root position, heading, gait phase, stepping state and cached pose. Graphics ownership is
+ * retained; the next Update() samples new starting contacts from the ground callback.
+ */
 void Character::Reset()
 {
     position = Vec3();
@@ -78,6 +114,15 @@ void Character::Reset()
     pose = CharacterPose();
 }
 
+/**
+ * Construct a right-handed orthonormal boot frame by projecting its heading onto the plane
+ * perpendicular to its surface normal. Writes the right and forward output vectors.
+ * @pre contact.up is a nonzero unit upward normal.
+ *
+ * @param contact Input world-space sole pose; its upward normal and yaw define the frame.
+ * @param right Output unit boot-right direction in world space.
+ * @param forward Output unit boot-forward direction tangent to the surface.
+ */
 void Character::FootBasis(const FootContact& contact, Vec3& right, Vec3& forward)
 {
     // Remove the part of the facing vector that points along the surface normal.
@@ -89,6 +134,14 @@ void Character::FootBasis(const FootContact& contact, Vec3& right, Vec3& forward
     forward = contact.up.Cross(right).Normalized();
 }
 
+/**
+ * Set only the sole's world Y to clear a 9x9 sampled footprint plus a small safety margin. The
+ * rigid boot keeps its X/Z location and orientation; interior samples catch terrain edges beneath
+ * the toe and heel.
+ *
+ * @param contact Input/output world-space sole pose; only its height is updated.
+ * @param ground Callback returning surface Y for a world-space X/Z location.
+ */
 void Character::FitSole(FootContact& contact, GroundHeight ground)
 {
     Vec3 right, forward;
@@ -111,6 +164,16 @@ void Character::FitSole(FootContact& contact, GroundHeight ground)
     contact.sole.y = requiredY;
 }
 
+/**
+ * Build a candidate contact at an X/Z location and heading. Central height differences estimate the
+ * upward normal; FitSole() then positions the rigid sole above the sampled footprint.
+ *
+ * @param location Candidate world-space foot location; its X/Z coordinates select the ground
+ * sample.
+ * @param heading Proposed foot yaw in radians.
+ * @param ground Callback returning surface Y for a world-space X/Z location.
+ * @return Terrain-fitted world-space contact; does not modify an existing planted foot.
+ */
 Character::FootContact Character::SampleFoot(const Vec3& location, float heading,
                                             GroundHeight ground) const
 {
@@ -129,6 +192,13 @@ Character::FootContact Character::SampleFoot(const Vec3& location, float heading
     return contact;
 }
 
+/**
+ * Create the two initial world-space contacts, seed root/pelvis history and mark the contacts
+ * initialized. This is used only on the first update after construction/reset; later placements
+ * require a swing.
+ *
+ * @param ground Callback returning surface Y for a world-space X/Z location.
+ */
 void Character::InitializeFeet(GroundHeight ground)
 {
     // Initial/reset contacts are the only placements made without a swing.
@@ -144,6 +214,11 @@ void Character::InitializeFeet(GroundHeight ground)
     feetInitialized = true;
 }
 
+/**
+ * Project the proposed root X/Z into the reachable horizontal disks of the support feet. Several
+ * passes account for two simultaneous supports without dragging their contacts; world Y is updated
+ * by the caller.
+ */
 void Character::ConstrainRoot()
 {
     // Preserve planted targets during abrupt turns. The root must remain within
@@ -167,11 +242,22 @@ void Character::ConstrainRoot()
     }
 }
 
+/**
+ * Check whether a foot has an unfinished swing. The step-start guards ensure that at most one can
+ * be airborne.
+ * @return True if either foot is swinging, otherwise false.
+ */
 bool Character::FeetSwinging() const
 {
     return feet[0].swinging || feet[1].swinging;
 }
 
+/**
+ * Integrate requested body yaw at a bounded rate and intersect both feet's allowed hip-heading
+ * intervals. Turning pauses when necessary until a step relieves excessive hip/foot twist.
+ *
+ * @param dt Elapsed simulation time in seconds; zero is valid for pose initialization.
+ */
 void Character::TurnHips(float dt)
 {
     // The torso does not snap to a movement heading. Rotate it at a bounded rate,
@@ -190,6 +276,14 @@ void Character::TurnHips(float dt)
         yaw = std::remainder(std::clamp(desired, lower, upper), 2.0f * PI);
 }
 
+/**
+ * Clamp a proposed contact heading so both feet still admit a common pelvis heading within the
+ * twist limits. Wrapping is handled relative to the other foot.
+ *
+ * @param index Foot index: 0 is left, 1 is right.
+ * @param heading Proposed foot yaw in radians.
+ * @return Compatible landing heading in radians; not necessarily wrapped to +/-pi.
+ */
 float Character::LimitLandingHeading(int index, float heading) const
 {
     // Keep the two feet's heading intervals overlapping. The next contact must
@@ -199,6 +293,16 @@ float Character::LimitLandingHeading(int index, float heading) const
     return other + std::clamp(AngleDifference(heading, other), -limit, limit);
 }
 
+/**
+ * Plan one walking or settling swing from the foot's CURRENT world pose to a terrain-fitted future
+ * contact. Curved root prediction yields different inside/outside strides; slope changes the step
+ * length and duration.
+ * @note Does nothing if the partner is airborne; replanning the already swinging foot is permitted.
+ *
+ * @param index Foot index: 0 is left, 1 is right.
+ * @param velocity Proposed world-space horizontal velocity in units/second; zero requests settling.
+ * @param ground Callback returning surface Y for a world-space X/Z location.
+ */
 void Character::BeginStep(int index, const Vec3& velocity, GroundHeight ground)
 {
     // Enforce support at the entry point, not just in the scheduler. Replanning
@@ -250,6 +354,14 @@ void Character::BeginStep(int index, const Vec3& velocity, GroundHeight ground)
     foot.swinging = true;
 }
 
+/**
+ * Plan one foot's turning arc around the stationary root while its partner remains planted.
+ * Left/right contacts take opposing arcs on successive steps, with the landing heading restricted
+ * by hip reach.
+ *
+ * @param index Foot index: 0 is left, 1 is right.
+ * @param ground Callback returning surface Y for a world-space X/Z location.
+ */
 void Character::BeginPivot(int index, GroundHeight ground)
 {
     // Use the same opposing arcs as before, but schedule ONE foot at a time.
@@ -273,6 +385,14 @@ void Character::BeginPivot(int index, GroundHeight ground)
     foot.swinging = true;
 }
 
+/**
+ * Advance the active swing using smoothstep horizontal interpolation and a quartic lift arc. Pivot
+ * paths interpolate angle/radius; the whole tilted sole is clearance-checked before touchdown
+ * commits the contact and alternates nextFoot.
+ *
+ * @param dt Elapsed simulation time in seconds; zero is valid for pose initialization.
+ * @param ground Callback returning surface Y for a world-space X/Z location.
+ */
 void Character::AdvanceSteps(float dt, GroundHeight ground)
 {
     for (int i = 0; i < 2; ++i) {
@@ -316,6 +436,18 @@ void Character::AdvanceSteps(float dt, GroundHeight ground)
     }
 }
 
+/**
+ * Run one locomotion update: initialize contacts, constrain yaw/root reach, schedule or replan one
+ * swing, check clearance, smooth the gait blend and solve the complete pose. The proposed root may
+ * be corrected; its final Y is sampled from terrain.
+ * @pre ground is non-null and describes a static height field during a step.
+ *
+ * @param dt Elapsed simulation time in seconds; zero is valid for pose initialization.
+ * @param distanceMoved Nonnegative magnitude of proposed horizontal travel this frame, in world
+ * units.
+ * @param ground Callback returning surface Y for a world-space X/Z location.
+ * @param turnRate Requested body angular velocity in radians/second, clamped internally.
+ */
 void Character::Update(float dt, float distanceMoved, GroundHeight ground, float turnRate)
 {
     if (!feetInitialized)
@@ -402,6 +534,13 @@ void Character::Update(float dt, float distanceMoved, GroundHeight ground, float
     previousTurnRate = requestedTurnRate;
 }
 
+/**
+ * Intersect both legs' reachable pelvis-height intervals, ease/clamp pelvis Y and solve each
+ * hip-knee-ankle triangle in that foot's bend plane. Populate boot frames, head position and
+ * opposing forward-kinematic arm poses.
+ *
+ * @param dt Elapsed simulation time in seconds; zero is valid for pose initialization.
+ */
 void Character::UpdatePose(float dt)
 {
     Vec3 right = Right();
@@ -469,6 +608,14 @@ void Character::UpdatePose(float dt)
 }
 
 #ifndef CHARACTER_HEADLESS
+/**
+ * Draw a joint/head sphere at a world-space center using the shared quadric. Push/pop keeps its
+ * translation local to this draw call.
+ * @pre InitGraphics() succeeded and an OpenGL context is current.
+ *
+ * @param center World-space sphere center.
+ * @param radius Positive sphere/cylinder radius in world units.
+ */
 void Character::DrawSphere(const Vec3& center, float radius) const
 {
     glPushMatrix();
@@ -477,6 +624,15 @@ void Character::DrawSphere(const Vec3& center, float radius) const
     glPopMatrix();
 }
 
+/**
+ * Join two world-space joints with a cylinder: translate to its start and rotate GLU's local +Z
+ * axis toward its end. Skip negligible lengths; adjacent joint spheres cover the uncapped cylinder
+ * ends.
+ *
+ * @param start World-space first joint position.
+ * @param end World-space end joint position.
+ * @param radius Positive sphere/cylinder radius in world units.
+ */
 void Character::DrawBone(const Vec3& start, const Vec3& end, float radius) const
 {
     Vec3 direction = end - start;
@@ -497,6 +653,12 @@ void Character::DrawBone(const Vec3& start, const Vec3& end, float radius) const
     glPopMatrix();
 }
 
+/**
+ * Draw a closed rigid boot box in its solved right/up/forward frame, including heel, toe, sides and
+ * sole normals. Terrain fitting has already happened in the pose calculation.
+ *
+ * @param index Foot index: 0 is left, 1 is right.
+ */
 void Character::DrawBoot(int index) const
 {
     const Vec3& ankle = pose.ankles[index];
@@ -532,6 +694,12 @@ void Character::DrawBoot(int index) const
     glEnd();
 }
 
+/**
+ * Render the current solved character using colored cylinders, spheres and boots. This changes
+ * drawing/material color state but does not advance the simulation.
+ * @pre A current OpenGL context and initialized quadric are required; the caller disables terrain
+ * texturing before drawing.
+ */
 void Character::Draw() const
 {
     // Cylinders form the limbs, with spheres covering the animated joints.
@@ -583,5 +751,6 @@ void Character::Draw() const
 
 
 #endif // CHARACTER_HEADLESS
+
 
 

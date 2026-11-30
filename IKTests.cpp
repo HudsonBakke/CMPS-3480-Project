@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+/// Evaluate the supplied 2D gradient noise implementation in perlin.cpp.
 float noise2(float vec[2]);
 
 namespace {
@@ -13,6 +14,13 @@ const char *scenario = "solver";
 int frame = 0;
 int checkedFrames = 0;
 
+/**
+ * Abort the headless regression suite with the scenario name, frame number and diagnostic when an
+ * invariant fails. Successful checks return normally.
+ *
+ * @param condition Invariant that must be true.
+ * @param message Failure diagnostic printed with the current test scenario and frame.
+ */
 void Require(bool condition, const char *message)
 {
     if (!condition) {
@@ -21,18 +29,61 @@ void Require(bool condition, const char *message)
     }
 }
 
+/**
+ * Compare two scalar measurements with an absolute tolerance appropriate for single-precision
+ * joint/terrain calculations.
+ *
+ * @param a First scalar value.
+ * @param b Second scalar value.
+ * @param tolerance Absolute comparison tolerance.
+ * @return True when the absolute difference is less than tolerance.
+ */
 bool Near(float a, float b, float tolerance = 0.0003f)
 {
     return std::abs(a - b) < tolerance;
 }
 
+/**
+ * Provide a zero-height plane fixture; horizontal sample coordinates are intentionally ignored.
+ * @return Zero world-space surface height.
+ */
 float Flat(float, float) { return 0.0f; }
+/**
+ * Provide a tilted planar height field for uphill/downhill and sole-normal regression tests.
+ *
+ * @param x World-space horizontal X sample coordinate.
+ * @param z World-space horizontal Z sample coordinate.
+ * @return 0.45*x - 0.30*z world-space height.
+ */
 float Ramp(float x, float z) { return 0.45f * x - 0.30f * z; }
+/**
+ * Provide a smooth sinusoidal height field with changes in both X and Z for contact/clearance
+ * regressions.
+ *
+ * @param x World-space horizontal X sample coordinate.
+ * @param z World-space horizontal Z sample coordinate.
+ * @return World-space height of the synthetic rolling surface.
+ */
 float Hills(float x, float z)
 {
     return 0.60f * std::sin(1.1f * x) + 0.45f * std::cos(0.9f * z);
 }
+/**
+ * Provide a discontinuous low ledge at x=1 to stress toe clearance and landing behavior. Z is
+ * intentionally ignored.
+ *
+ * @param x World-space horizontal X sample coordinate.
+ * @return 0 before the ledge and 0.25 on/after it.
+ */
 float Step(float x, float) { return x >= 1.0f ? 0.25f : 0.0f; }
+/**
+ * Evaluate the same three noise frequencies/amplitudes as the project's terrain generator for
+ * mesh-based regression fixtures.
+ *
+ * @param x World-space horizontal X sample coordinate.
+ * @param z World-space horizontal Z sample coordinate.
+ * @return Uncached layered-noise height in world units.
+ */
 float Noise(float x, float z)
 {
     float p[2] = {x * 0.045f + 37.25f, z * 0.045f + 61.75f};
@@ -43,6 +94,14 @@ float Noise(float x, float z)
     return 10.0f * (value + .12f * noise2(p));
 }
 // Same triangle interpolation as the displayed mesh, including its diagonal.
+/**
+ * Construct the local unit-cell triangle heights from Noise() and interpolate using the same
+ * diagonal as the rendered mesh.
+ *
+ * @param x World-space horizontal X sample coordinate.
+ * @param z World-space horizontal Z sample coordinate.
+ * @return World-space height on the test triangle mesh.
+ */
 float Mesh(float x, float z)
 {
     float ix = std::floor(x), iz = std::floor(z);
@@ -53,6 +112,14 @@ float Mesh(float x, float z)
         d + (1 - fx) * (c - d) + (1 - fz) * (b - d);
 }
 
+/**
+ * Check one simulated frame: finite joints, grounded root, support before liftoff, fixed limb
+ * lengths, locked planted transforms and sampled boot clearance. Increment the checked-frame count.
+ *
+ * @param man Character whose latest pose is inspected.
+ * @param previous Previous frame's pose, used to detect contact drift and illegal liftoff.
+ * @param ground Callback returning surface Y for a world-space X/Z location.
+ */
 void CheckPose(const Character& man, const CharacterPose& previous,
                Character::GroundHeight ground)
 {
@@ -100,6 +167,17 @@ void CheckPose(const Character& man, const CharacterPose& previous,
     ++checkedFrames;
 }
 
+/**
+ * Simulate walking/sprinting/backward travel with optional heading changes and a stop; validate
+ * every pose, stepping progress and eventual idle stability.
+ *
+ * @param name Human-readable scenario label used in assertion diagnostics.
+ * @param ground Callback returning surface Y for a world-space X/Z location.
+ * @param dt Elapsed simulation time in seconds; zero is valid for pose initialization.
+ * @param speed Signed horizontal travel speed in world units/second.
+ * @param turn Enable the scenario's changing-heading input sequence.
+ * @param stop Stop partway through and verify eventual stable support.
+ */
 void Walk(const char *name, Character::GroundHeight ground, float dt, float speed,
           bool turn, bool stop)
 {
@@ -139,6 +217,12 @@ void Walk(const char *name, Character::GroundHeight ground, float dt, float spee
     }
 }
 
+/**
+ * On flat ground, verify bounded hip/foot heading differences and knee hinge alignment with each
+ * boot's lateral axis. This detects torso-driven corkscrewing.
+ *
+ * @param man Character whose latest pose is inspected.
+ */
 void CheckTurningJoints(const Character& man)
 {
     const auto& pose = man.Pose();
@@ -160,6 +244,16 @@ void CheckTurningJoints(const Character& man)
     }
 }
 
+/**
+ * Simulate stationary pivots, reverse direction and stop. Check rate-limited body yaw, opposing
+ * sequential foot arcs, support/clearance, both feet participating and final settling.
+ *
+ * @param name Human-readable scenario label used in assertion diagnostics.
+ * @param direction Turn sign: positive right, negative left.
+ * @param dt Elapsed simulation time in seconds; zero is valid for pose initialization.
+ * @param initialYaw Initial body heading in radians.
+ * @param ground Callback returning surface Y for a world-space X/Z location.
+ */
 void Pivot(const char *name, float direction, float dt, float initialYaw,
            Character::GroundHeight ground = Flat)
 {
@@ -213,6 +307,13 @@ void Pivot(const char *name, float direction, float dt, float initialYaw,
     Require(man.Pose().footPlanted[0] && man.Pose().footPlanted[1], "pivot did not settle");
 }
 
+/**
+ * Simulate a sustained walking turn and compare each foot's accumulated horizontal path; the
+ * outside foot must cover more distance than the inside one.
+ *
+ * @param direction Turn sign: positive right, negative left.
+ * @param dt Elapsed simulation time in seconds; zero is valid for pose initialization.
+ */
 void CurvedWalk(float direction, float dt)
 {
     scenario = "inside/outside strides";
@@ -243,6 +344,13 @@ void CurvedWalk(float direction, float dt)
 }
 
 
+/**
+ * Exercise repeated transitions among straight travel, pivots, curved sprinting, backward turns and
+ * idle while checking contact and joint invariants.
+ *
+ * @param dt Elapsed simulation time in seconds; zero is valid for pose initialization.
+ * @param ground Callback returning surface Y for a world-space X/Z location.
+ */
 void MixedModes(float dt, Character::GroundHeight ground)
 {
     scenario = "walking/pivot/backward transitions";
@@ -263,6 +371,13 @@ void MixedModes(float dt, Character::GroundHeight ground)
 }
 
 
+/**
+ * Change movement/turn commands faster than a swing can complete, then stop and settle. This
+ * specifically guards against launching a support foot during replanning.
+ *
+ * @param dt Elapsed simulation time in seconds; zero is valid for pose initialization.
+ * @param ground Callback returning surface Y for a world-space X/Z location.
+ */
 void RapidModeChanges(float dt, Character::GroundHeight ground)
 {
     scenario = "rapid mode changes preserve support";
@@ -293,6 +408,12 @@ void RapidModeChanges(float dt, Character::GroundHeight ground)
 
 }
 
+/**
+ * Run analytic-solver edge cases and multi-rate locomotion scenarios, including planted support,
+ * clearance, pivot arcs and rapid mode transitions. A failing Require() aborts immediately; no
+ * graphics system is needed.
+ * @return 0 after all checks pass.
+ */
 int main()
 {
     for (float upper : { .82f, 1.1f }) {
@@ -329,5 +450,6 @@ int main()
     }
     std::printf("Passed solver edge cases and %d frames of single-foot support, terrain contact, swing clearance, planted-foot locking, turns, stops, hinge alignment, opposing pivot arcs, unequal inside/outside strides and fixed limb lengths.\n", checkedFrames);
 }
+
 
 

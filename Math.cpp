@@ -7,15 +7,32 @@
 // Vec3 implementation
 //
 
+/**
+ * Initialize all three vector components to zero.
+ */
 Vec3::Vec3()
 {
     x = y = z = 0;
 }
 
+/**
+ * Initialize the X, Y and Z vector components to the supplied values.
+ *
+ * @param x X component.
+ * @param y Y component.
+ * @param z Z component.
+ */
 Vec3::Vec3(float x, float y, float z)
     : x(x), y(y), z(z)
 { }
 
+/**
+ * Compute this vector crossed with the other using the right-hand rule. The result is perpendicular
+ * to both inputs unless they are parallel.
+ *
+ * @param other Other vector operand; it is not modified.
+ * @return New, unnormalized cross-product vector.
+ */
 Vec3 Vec3::Cross(const Vec3& other) const
 {
     Vec3 result;
@@ -25,6 +42,13 @@ Vec3 Vec3::Cross(const Vec3& other) const
     return result;
 }
 
+/**
+ * Compute the scalar dot product, used for projections, squared lengths and measuring alignment.
+ * Neither vector is modified.
+ *
+ * @param other Other vector operand; it is not modified.
+ * @return Sum of the three component products.
+ */
 float Vec3::Dot(const Vec3& other) const
 {
     return
@@ -33,6 +57,11 @@ float Vec3::Dot(const Vec3& other) const
         (this->z * other.z);
 }
 
+/**
+ * Compute squared Euclidean magnitude without a square root, useful for inexpensive zero/range
+ * checks.
+ * @return x*x + y*y + z*z.
+ */
 float Vec3::LengthSquared() const
 {
     return
@@ -41,11 +70,20 @@ float Vec3::LengthSquared() const
         (this->z * this->z);
 }
 
+/**
+ * Compute Euclidean magnitude from LengthSquared().
+ * @return Nonnegative vector length.
+ */
 float Vec3::Length() const
 {
     return std::sqrt(this->LengthSquared());
 }
 
+/**
+ * Return a normalized copy while retaining the original vector. A zero vector remains zero instead
+ * of producing a division by zero.
+ * @return Unit direction, or a zero vector for zero input.
+ */
 Vec3 Vec3::Normalized() const
 {
     Vec3 result = *this;
@@ -53,6 +91,10 @@ Vec3 Vec3::Normalized() const
     return result;
 }
 
+/**
+ * Normalize this vector in place. Divide components only for a positive magnitude, leaving the zero
+ * vector unchanged.
+ */
 void Vec3::Normalize()
 {
     float length = Length();
@@ -63,6 +105,12 @@ void Vec3::Normalize()
     }
 }
 
+/**
+ * Add corresponding components to produce a new vector without modifying either operand.
+ *
+ * @param other Other vector operand; it is not modified.
+ * @return Componentwise vector sum.
+ */
 Vec3 Vec3::operator+(const Vec3& other) const
 {
     Vec3 result;
@@ -72,6 +120,12 @@ Vec3 Vec3::operator+(const Vec3& other) const
     return result;
 }
 
+/**
+ * Subtract the other vector's corresponding components without modifying either operand.
+ *
+ * @param other Other vector operand; it is not modified.
+ * @return Componentwise difference (this - other).
+ */
 Vec3 Vec3::operator-(const Vec3& other) const
 {
     Vec3 result;
@@ -81,6 +135,12 @@ Vec3 Vec3::operator-(const Vec3& other) const
     return result;
 }
 
+/**
+ * Scale this vector's components by a scalar without modifying the original.
+ *
+ * @param scalar Scale factor applied to every vector component.
+ * @return New scaled vector.
+ */
 Vec3 Vec3::operator*(float scalar) const
 {
     Vec3 result;
@@ -90,6 +150,13 @@ Vec3 Vec3::operator*(float scalar) const
     return result;
 }
 
+/**
+ * Support scalar-on-the-left multiplication by scaling every vector component.
+ *
+ * @param scalar Scale factor applied to every vector component.
+ * @param vector Vector operand; it is not modified.
+ * @return New scaled vector.
+ */
 Vec3 operator*(float scalar, const Vec3& vector)
 {
     Vec3 result;
@@ -104,6 +171,21 @@ Vec3 operator*(float scalar, const Vec3& vector)
 // have lengths upperLength and lowerLength. The target determines the third side.
 // There are infinitely many knees on a circle around H->A; bendDirection picks
 // the forward-facing point on that circle, removing the backwards-knee ambiguity.
+/**
+ * Solve a two-link chain analytically using the law of cosines and a projected bend hint. Clamp
+ * unreachable targets and return both the joint and reached endpoint so neither segment stretches.
+ * @pre upperLength and lowerLength are positive, nondegenerate lengths in the same units as the
+ * positions.
+ *
+ * @param root World-space chain root (the hip for leg IK).
+ * @param target Requested world-space chain endpoint, normally the ankle.
+ * @param bendDirection World-space preferred knee bend hint, projected perpendicular to
+ * root-to-target.
+ * @param upperLength Positive hip-to-knee segment length.
+ * @param lowerLength Positive knee-to-ankle segment length.
+ * @param joint Output world-space intermediate joint (knee).
+ * @param end Output world-space endpoint after reach clamping.
+ */
 void SolveTwoBoneIK(const Vec3& root, const Vec3& target,
                     const Vec3& bendDirection, float upperLength, float lowerLength,
                     Vec3& joint, Vec3& end)
@@ -146,3 +228,4 @@ void SolveTwoBoneIK(const Vec3& root, const Vec3& target,
     joint = root + axis * along + bend * height;
     end = root + axis * distance;
 }
+

@@ -6,13 +6,14 @@ LDLIBS := -lX11 -lGL -lGLU -lm
 TARGET := project
 SOURCES := project.cpp Framework.cpp Scene.cpp Character.cpp Math.cpp perlin.cpp
 HEADERS := $(wildcard *.h)
+ASSETS := grass.ppm
 
 .PHONY: all clean test
 
 all: $(TARGET)
 
 # Compile and link together: no persistent .o/.d files or build subdirectory.
-$(TARGET): $(SOURCES) $(HEADERS) libggfonts.a Makefile
+$(TARGET): $(SOURCES) $(HEADERS) $(ASSETS) libggfonts.a Makefile
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) $(SOURCES) libggfonts.a -o $@ $(LDLIBS)
 
 # -D defines a preprocessor macro for THIS compiler invocation only.
@@ -27,5 +28,6 @@ test: .ik-tests
 # Also remove intermediate files left by the previous Makefile.
 clean:
 	$(RM) $(TARGET) .ik-tests *.o *.d
+
 
 
